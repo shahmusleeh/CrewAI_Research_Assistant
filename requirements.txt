@@ -1,0 +1,6 @@
+# Dependencies for the CrewAI Web Research Brief Generator
+# Deploy on Streamlit Community Cloud with Python 3.11 or 3.12.
+
+streamlit>=1.40,<2
+crewai[google-genai]>=1.0.0
+crewai-tools>=0.80.0
