@@ -1,4 +1,8 @@
 import os, sys, time, requests
+import json
+import subprocess
+import tempfile
+import streamlit as st
 from pathlib import Path
 from google import genai
 from crewai import Agent, Crew, LLM, Process, Task
@@ -9,7 +13,7 @@ def safe_error(exc):
     for key in ('GEMINI_API_KEY', 'SERPER_API_KEY'):
         value = os.environ.get(key)
         if value: message = message.replace(value, '[REDACTED]')
-    return message[:500]
+    return message[:2000]
 
 # This function creates exactly ONE agent and exactly ONE task.
 
@@ -90,66 +94,3 @@ Provide a brief, balanced conclusion based on the evidence reviewed.
 Writing requirements:
 - Be concise, clear, neutral, and non-repetitive.
 - Explain specialist terms briefly.
-- Separate evidence from interpretation.
-- State when a requested detail could not be verified.
-""",
-        expected_output=(
-            "A concise Markdown research brief with a title, short overview, "
-            "4–7 evidence-based key findings, supporting facts and data, source "
-            "URLs, and a brief conclusion. Sources must come from actual "
-            "web-search results; no invented facts or URLs."
-        ),
-        agent=researcher,
-    )
-
-    crew = Crew(
-        agents=[researcher],
-        tasks=[research_task],
-        process=Process.sequential,
-        verbose=False,
-    )
-    return crew
-
-
-print("Research crew function created.")
-
-
-def main():
-    topic, output = sys.argv[1:3]
-    response = requests.post('https://google.serper.dev/search', headers={'X-API-KEY': os.environ['SERPER_API_KEY']}, json={'q': 'computer science ACM', 'num': 1}, timeout=30)
-    if response.status_code != 200 or not response.json().get('organic'):
-        raise RuntimeError(f'Serper test failed (HTTP {response.status_code}); check key and quota.')
-    print('Serper search OK.', flush=True)
-    client = genai.Client(api_key=os.environ['GEMINI_API_KEY'])
-    candidates = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-flash-latest']
-    try:
-        available = {m.name.split('/')[-1] for m in client.models.list() if 'generateContent' in (m.supported_actions or [])}
-    except Exception:
-        available = set()
-    for model in candidates:
-        if available and model not in available: continue
-        print('Testing', model, flush=True)
-        try:
-            response = client.models.generate_content(model=model, contents='Reply with OK.')
-            if not response.text: continue
-            print('Running research with', model, flush=True)
-            # Separate Python process has no running notebook event loop.
-            result = create_research_crew(model).kickoff(inputs={'topic': topic})
-            brief = str(result).strip()
-            if not brief or 'http' not in brief:
-                raise RuntimeError('No source-linked brief returned.')
-            Path(output).write_text(brief, encoding='utf-8')
-            print('Research completed.', flush=True)
-            return
-        except Exception as exc:
-            print('Attempt failed:', safe_error(exc), flush=True)
-            if getattr(exc, 'code', None) in (401, 403):
-                raise RuntimeError('Gemini authentication or permission failed.') from None
-            time.sleep(1)
-    raise RuntimeError('No model completed research. Check provider quota, availability and tool compatibility.')
-
-if __name__ == '__main__':
-    try: main()
-    except Exception as exc:
-        print('ERROR:', safe_error(exc), file=sys.stderr)
-        sys.exit(1)
